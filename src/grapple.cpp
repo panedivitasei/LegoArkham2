@@ -380,11 +380,26 @@ bool IsClone(int gizmo) {
   return false;
 }
 
+constexpr int kVelocityY = 4116;             // float, the vertical speed the jump sets
+constexpr ULONGLONG kJumpOutWindow = 2000;   // ms after leaving a point that its jump can still be rising
+ULONGLONG lastOnPoint[2];                    // per player: when the character was last on one of our points
+
+bool OnOwnPoint(int character) {
+  return Busy(character) && IsClone(*reinterpret_cast<int*>(character+1228));
+}
+
+// The jump out of one of our points, for as long as it still carries the character up.
+bool RisingFromOwnPoint(int character, int slot) {
+  return slot >= 0 && slot < 2 && GetTickCount64()-lastOnPoint[slot] < kJumpOutWindow &&
+      *reinterpret_cast<float*>(character+kVelocityY) > 0.0f;
+}
+
 float* __fastcall OnFallingDive(int self, void*, int argument) {
   int character = *reinterpret_cast<int*>(self+68);
-  // 41E2F0 overwrites both velocity vectors with a fixed descent.
-  if (enabled && character && allowed.Contains(character) && playercharacter::HumanSlot(character)>=0 &&
-      Busy(character) && IsClone(*reinterpret_cast<int*>(character+1228)))
+  int slot = character ? playercharacter::HumanSlot(character) : -1;
+  // 41E2F0 overwrites both velocity vectors with a fixed descent, which would cancel the jump out too.
+  if (enabled && character && allowed.Contains(character) && slot>=0 &&
+      (OnOwnPoint(character) || RisingFromOwnPoint(character,slot)))
     return reinterpret_cast<float*>(character);
   return reinterpret_cast<float*(__thiscall*)(int,int)>(0x41E2F0)(self,argument);
 }
@@ -406,6 +421,8 @@ void PatchPointer(uintptr_t slot, uintptr_t expected, uintptr_t value) {
 }
 
 void __cdecl OnCharacterTick(int character) {
+  if (int slot = playercharacter::HumanSlot(character); slot >= 0 && slot < 2 && enabled && OnOwnPoint(character))
+    lastOnPoint[slot] = GetTickCount64();
   lanterngrapple::Tick(character, Occupied(character));
   glide::BeforeSync(character);
   surfacerun::BeforeSync(character);
