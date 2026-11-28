@@ -19,22 +19,34 @@ using PauseFn = void(__cdecl*)(int);
 using RowFn = void(__cdecl*)(int, const char*, uint8_t);
 using DeviceFn = int(__cdecl*)(int, int);
 std::string settings;
-constexpr int kOptions = 7;
-constexpr std::array<int,kOptions> kDefaults = {40,100,250,100,500,1,0};
+constexpr int kOptions = 8;
+// Rows 0-4 are sensitivities, then the steering ease, then two switches.
+enum { kMouseReticle, kMouseLook, kPadReticle, kPadLook, kFlying, kSteerEase, kHideFlying, kHideAlways };
+constexpr int kInstant = 510;   // Flying Reticle Sensitivity's step past 500%: full reach with no easing
+constexpr int kEaseStep = 25;   // Flight Steering Ease: 0 (None) to 100 (the game's own)
+constexpr std::array<int,kOptions> kDefaults = {40,100,250,100,kInstant,25,1,0};
 auto percentages = kDefaults;
-const char* keys[] = {"MouseReticleSensitivity", "MouseSensitivity", "GamepadReticleSensitivity", "GamepadLookSensitivity", "FlyingReticleSensitivity", "HideReticleWhenFlying", "AlwaysHideReticle"};
-const char* sections[] = {"Reticle", "Camera", "Reticle", "Camera", "Reticle", "Reticle", "Reticle"};
-const char* labels[] = {"Mouse Reticle Sensitivity", "Mouse Look Sensitivity", "Gamepad Reticle Sensitivity", "Gamepad Look Sensitivity", "Flying Reticle Sensitivity", "Hide Reticle When Flying", "Always Hide Reticle"};
+int Top(int which) { return which == kFlying ? kInstant : 500; }
+const char* keys[] = {"MouseReticleSensitivity", "MouseSensitivity", "GamepadReticleSensitivity", "GamepadLookSensitivity", "FlyingReticleSensitivity", "FlightSteeringEase", "HideReticleWhenFlying", "AlwaysHideReticle"};
+const char* sections[] = {"Reticle", "Camera", "Reticle", "Camera", "Reticle", "Reticle", "Reticle", "Reticle"};
+const char* labels[] = {"Mouse Reticle Sensitivity", "Mouse Look Sensitivity", "Gamepad Reticle Sensitivity", "Gamepad Look Sensitivity", "Flying Reticle Sensitivity", "Flight Steering Ease", "Hide Reticle When Flying", "Always Hide Reticle"};
+// A row's value kept inside its range, as stepped in the menu or read from the ini.
+int Fit(int which, int value) {
+  if (which >= kHideFlying) return value != 0;
+  if (which == kSteerEase) return std::clamp(value,0,100)/kEaseStep*kEaseStep;
+  return std::clamp(value,10,Top(which));
+}
 int drawSelection;
 float mouseX, mouseY;
 int mouseCharacter;
 bool mouseTaken;
 void Save(int which, int delta) {
-  int next = (which < 5) ? std::clamp(percentages[which]+delta,10,500) : !percentages[which];
+  int step = which == kSteerEase ? (delta > 0 ? kEaseStep : -kEaseStep) : delta;
+  int next = which >= kHideFlying ? !percentages[which] : Fit(which,percentages[which]+step);
   if (next == percentages[which]) return;
   percentages[which] = next;
-  if (which == 1) chasecam::SetMouseSensitivity(next);
-  if (which == 3) chasecam::SetGamepadSensitivity(next);
+  if (which == kMouseLook) chasecam::SetMouseSensitivity(next);
+  if (which == kPadLook) chasecam::SetGamepadSensitivity(next);
   char value[16];
   snprintf(value,sizeof(value),"%d",next);
   WritePrivateProfileStringA(sections[which],keys[which],value,settings.c_str());
@@ -49,7 +61,9 @@ void __cdecl OnBackRow(int menu, const char* back, uint8_t alpha) {
   auto draw = reinterpret_cast<RowFn>(0x71ECA0);
   for (int i=0;i<kOptions;++i) {
     char value[96];
-    if (i < 5) snprintf(value,sizeof(value),"%s: %d%%",labels[i],percentages[i]);
+    if (i == kFlying && percentages[i] > 500) snprintf(value,sizeof(value),"%s: Instant",labels[i]);
+    else if (i == kSteerEase && !percentages[i]) snprintf(value,sizeof(value),"%s: None",labels[i]);
+    else if (i < kHideFlying) snprintf(value,sizeof(value),"%s: %d%%",labels[i],percentages[i]);
     else snprintf(value,sizeof(value),"%s: %s",labels[i],percentages[i] ? "On" : "Off");
     draw(menu,value,alpha);
   }
@@ -90,8 +104,8 @@ void __cdecl OnPauseUpdate(int menu) {
 }
 
 bool HideForCharacter(int character) {
-  if (percentages[6]) return true;
-  if (!percentages[5] || !character) return false;
+  if (percentages[kHideAlways]) return true;
+  if (!percentages[kHideFlying] || !character) return false;
   // 4EC990 queries the active HubFlying and LevelFlying add-ons at character+4664.
   using FindFn = int(__thiscall*)(void*, const void*);
   auto find = reinterpret_cast<FindFn>(0x865FC0);
@@ -117,16 +131,27 @@ void __fastcall OnFlyingInput(float* cursor, void*, int position, int camera) {
   bool scale = input && device >= 0 && device <= 13;
   float amount = scale ? At<float>(input,48) : 0.0f;
   // 45C0B0 derives the flying cursor from movement magnitude, not the shared aim axes.
-  if (scale) At<float>(input,48) = amount*percentages[4]/100.0f;
+  bool instant = percentages[kFlying] > 500;
+  if (scale) At<float>(input,48) = amount*(instant ? 500 : percentages[kFlying])/100.0f;
+  // It eases toward the stick only while cursor+64 is set, and snaps on a first frame.
+  if (scale && instant) At<uint8_t>(reinterpret_cast<uintptr_t>(cursor),64) = 0;
   using InputFn = void(__thiscall*)(float*,int,int);
   reinterpret_cast<InputFn>(0x45C0B0)(cursor,position,camera);
   if (scale) At<float>(input,48) = amount;
 }
 
+// 4C5270 (hub) and 4C4BB0 (levels) ease flight yaw and pitch through 8E5CC0, which moves rate * dt of the way each frame.
+int __cdecl OnSteerEase(int current, int target, float rate) {
+  using EaseFn = int(__cdecl*)(int,int,float);
+  int ease = percentages[kSteerEase];
+  float scaled = ease >= 100 ? rate : ease <= 0 ? 1.0e6f : rate*100.0f/ease;
+  return reinterpret_cast<EaseFn>(0x8E5CC0)(current,target,scaled);
+}
+
 void __fastcall OnFlyingCursor(float* cursor, void*, int position, int camera) {
   // 45C300 updates flight targeting before testing cursor+8 for the 3D cursor draw.
   float alpha = cursor[2];
-  if (percentages[5] || percentages[6]) cursor[2] = 0.0f;
+  if (percentages[kHideFlying] || percentages[kHideAlways]) cursor[2] = 0.0f;
   using FlyingFn = void(__thiscall*)(float*,int,int);
   reinterpret_cast<FlyingFn>(0x45C300)(cursor,position,camera);
   cursor[2] = alpha;
@@ -165,8 +190,8 @@ AimInput BeginAim(int character,float* velocity,float speed) {
   bool mouse = device >= 10 && device <= 13 && manager && At<int>(manager,26264) == player;
   bool injected = false;
   if (device >= 0 && device < 10) {
-    At<float>(input,52) *= percentages[2]/100.0f;
-    At<float>(input,56) *= percentages[2]/100.0f;
+    At<float>(input,52) *= percentages[kPadReticle]/100.0f;
+    At<float>(input,56) *= percentages[kPadReticle]/100.0f;
   } else if (mouse) {
     mouseCharacter = character;
     float discardedX, discardedY;
@@ -174,7 +199,7 @@ AimInput BeginAim(int character,float* velocity,float speed) {
     float dt = static_cast<float>(reinterpret_cast<double(__cdecl*)()>(0x8B4120)());
     if (!mouseTaken && dt > 0.0f && (mouseX != 0.0f || mouseY != 0.0f)) {
       mouseTaken = injected = true;
-      float gain = percentages[0]/(100.0f*128.0f*dt);
+      float gain = percentages[kMouseReticle]/(100.0f*128.0f*dt);
       At<float>(input,52) = mouseX*gain;
       At<float>(input,56) = -mouseY*gain;
       if (At<float>(character,1188)<0.25f) speed *= At<float>(character,1188)*4.0f;
@@ -233,12 +258,11 @@ bool MouseActive(int character) { return character && mouseCharacter == characte
 void Install(const std::string& settingsPath) {
   settings = settingsPath;
   for (int i=0;i<kOptions;++i) {
-    int fallback = i==1 ? chasecam::MouseSensitivity() : kDefaults[i];
-    int value = static_cast<int>(GetPrivateProfileIntA(sections[i],keys[i],fallback,settings.c_str()));
-    percentages[i] = (i<5) ? std::clamp(value,10,500) : value!=0;
+    int fallback = i==kMouseLook ? chasecam::MouseSensitivity() : kDefaults[i];
+    percentages[i] = Fit(i,static_cast<int>(GetPrivateProfileIntA(sections[i],keys[i],fallback,settings.c_str())));
   }
-  chasecam::SetMouseSensitivity(percentages[1]);
-  chasecam::SetGamepadSensitivity(percentages[3]);
+  chasecam::SetMouseSensitivity(percentages[kMouseLook]);
+  chasecam::SetGamepadSensitivity(percentages[kPadLook]);
   struct Site { uintptr_t at, target; void* replacement; };
   const Site sites[] = {
     {0xB16768,0x9084E0,reinterpret_cast<void*>(OnBatarangBounds)},
@@ -247,6 +271,10 @@ void Install(const std::string& settingsPath) {
     {0x45E920,0x45C0B0,reinterpret_cast<void*>(OnFlyingInput<224>)},
     {0x45F8A3,0x45C300,reinterpret_cast<void*>(OnFlyingCursor)},
     {0x45E98D,0x45C300,reinterpret_cast<void*>(OnFlyingCursor)},
+    {0x4C5449,0x8E5CC0,reinterpret_cast<void*>(OnSteerEase)},
+    {0x4C54F6,0x8E5CC0,reinterpret_cast<void*>(OnSteerEase)},
+    {0x4C4BD2,0x8E5CC0,reinterpret_cast<void*>(OnSteerEase)},
+    {0x4C4C0D,0x8E5CC0,reinterpret_cast<void*>(OnSteerEase)},
     {0x4FC215,0xA0C0D0,reinterpret_cast<void*>(OnCursor)},
     {0x8359F7,0xA0C0D0,reinterpret_cast<void*>(OnCursor)},
     {0xAD525E,0xA0C0D0,reinterpret_cast<void*>(OnCursor)},
