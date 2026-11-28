@@ -24,10 +24,12 @@
 #include "reticle.h"
 #include "flash_jump.h"
 #include "flash_roll.h"
+#include "hook.h"
 #include "proxy_loader.h"
 
 namespace {
 
+HMODULE self;
 std::string iniPath;
 
 int Setting(const char* section, const char* key, int fallback) {
@@ -40,9 +42,7 @@ std::string Text(const char* section, const char* key, const char* fallback) {
   return value;
 }
 
-// The Steam stub unpacks the exe's code and data after our DllMain has run, so everything that
-// reads or patches the exe waits for the game's own DirectInput8Create call, which comes from
-// inside that code.
+// The Steam stub may still be unpacking the exe at startup, so code hooks wait for the game's own DirectInput8Create call.
 void InstallCodeHooks() {
   static bool done;
   if (done) return;
@@ -135,14 +135,15 @@ void InstallCodeHooks() {
   if (Setting("Controls", "DeviceSwitch", 1)) devicefollow::Install();
 }
 
-}  // namespace
+using DirectInput8CreateFn = HRESULT(WINAPI*)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
+DirectInput8CreateFn gameDirectInput8Create;
 
-extern "C" HRESULT WINAPI DirectInput8Create(HINSTANCE instance, DWORD version, REFIID riid, LPVOID* out,
-                                             LPUNKNOWN outer) {
+// The game's DirectInput factory call, taken over through the exe's import.
+HRESULT WINAPI OnDirectInput8Create(HINSTANCE instance, DWORD version, REFIID riid, LPVOID* out, LPUNKNOWN outer) {
   static const auto real = [] {
     std::string folder = iniPath.substr(0, iniPath.find_last_of('\\') + 1);
-    return reinterpret_cast<decltype(&DirectInput8Create)>(proxyloader::Resolve(
-        folder, Text("Compatibility", "ChainDinput8", ""), reinterpret_cast<FARPROC>(&DirectInput8Create)));
+    FARPROC chained = proxyloader::Resolve(folder, Text("Compatibility", "ChainDinput8", ""));
+    return chained ? reinterpret_cast<DirectInput8CreateFn>(chained) : gameDirectInput8Create;
   }();
   InstallCodeHooks();
   HRESULT result = real ? real(instance, version, riid, out, outer) : E_FAIL;
@@ -151,9 +152,10 @@ extern "C" HRESULT WINAPI DirectInput8Create(HINSTANCE instance, DWORD version, 
   return result;
 }
 
-BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
-  if (reason != DLL_PROCESS_ATTACH) return TRUE;
-  DisableThreadLibraryCalls(self);
+void Install() {
+  static bool done;
+  if (done) return;
+  done = true;
 
   iniPath.assign(MAX_PATH, '\0');
   iniPath.resize(GetModuleFileNameA(self, iniPath.data(), MAX_PATH));
@@ -164,5 +166,18 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID) {
   if (Setting("Compatibility", "HideDiscMarker", 1)) extracted::Install(game);
   quit::Install(game);
   frame::OnTick(devices::Tick);
+  hook::Import(game, "dinput8.dll", "DirectInput8Create", &OnDirectInput8Create, gameDirectInput8Create);
+}
+
+}  // namespace
+
+// Ultimate ASI Loader calls this before the game's own code runs, outside the loader lock.
+extern "C" __declspec(dllexport) void InitializeASI() { Install(); }
+
+BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
+  if (reason == DLL_PROCESS_ATTACH) {
+    self = module;
+    DisableThreadLibraryCalls(module);
+  }
   return TRUE;
 }
