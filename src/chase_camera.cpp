@@ -107,7 +107,7 @@ struct OrbitState {
   float yaw=0,pitch=0,clearDistance=0;
   float position[4]{},lookAt[4]{};
   surfaceframe::V surfaceUp{0,1,0},surfaceForward{0,0,1},viewForward{0,0,1};
-  float surfaceRoll=0,contactAge=1.0f,steeringYaw=0;
+  float surfaceRoll=0,contactAge=1.0f;
   surfaceframe::V retainedNormal{0,1,0},targetOffset{0,kTargetHeight,0};
 };
 OrbitState orbits[2];
@@ -296,7 +296,6 @@ void Orbit(OrbitState& state,int chase,int character,int player) {
   dt=std::clamp(dt,0.0f,0.1f);
   bool attached=surfacerun::Frame(character,&targetUp.x,&tangent.x);
   if (attached) {
-    if (!state.surfaceSteering) state.steeringYaw=state.yaw;
     state.surfaceSteering=true; state.retainedNormal=targetUp; state.contactAge=0;
   } else {
     state.contactAge+=dt;
@@ -348,21 +347,6 @@ int __cdecl OnSubmit(int character, int name, int chase, int priority, float wei
 bool Active(int character) {
   int player=playercharacter::HumanSlot(character);
   return enabled && player>=0 && player<2 && Matches(orbits[player],character);
-}
-
-bool SurfaceDirection(int character, short angle, const float* normal, float* result) {
-  int player=playercharacter::HumanSlot(character);
-  if (!enabled || player<0) return false;
-  const auto& state=orbits[player];
-  if (!Matches(state,character)) return false;
-  using namespace surfaceframe;
-  V n{normal[0],normal[1],normal[2]};
-  V forward{},unused{};
-  if (!surfacerun::Frame(character,&unused.x,&forward.x)) return false;
-  float relative=angle*(2*kPi/65536.0f)+(state.surfaceSteering?state.yaw-state.steeringYaw:0.0f);
-  V direction=forward*std::cos(relative)+Unit(Cross(n,forward))*std::sin(relative);
-  result[0]=direction.x; result[1]=direction.y; result[2]=direction.z;
-  return true;
 }
 
 void SetGamepadSensitivity(int percent) { gamepadSensitivity = std::clamp(percent,10,500)/100.0f; }
