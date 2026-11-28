@@ -26,6 +26,7 @@ The mod should work with either an extracted or unextracted game.
 - Set characters can climb any wall or ceiling
 - Flash can now run on most surfaces, including walls
 - Sensitivity settings in options
+- Green Lantern's grapple appears as a construct
 - And much more
   
 Most features can be configured via `LegoArkham2.ini`.
