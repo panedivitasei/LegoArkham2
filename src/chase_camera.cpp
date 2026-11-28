@@ -48,6 +48,8 @@ constexpr int kChasePositionOffset = 416;  // the game's own smoothed camera pos
 constexpr int kChaseLookAtOffset = 444;
 constexpr int kCharacterPositionOffset = 92;
 constexpr float kTargetHeight = 0.5f;  // above the character's origin, about chest height on a minifigure
+constexpr int kCharacterCentre = 4140;  // float[3], collision centre, which holds still while a surface run turns the model
+constexpr float kRunTargetHeight = 0.29f;  // above that centre on a surface run, the same point as on the ground
 constexpr float kPi = 3.14159265f;
 constexpr float kYawSpeed = 3.0f;    // radians per second at full stick
 constexpr float kPitchSpeed = 2.0f;
@@ -107,7 +109,7 @@ struct OrbitState {
   float yaw=0,pitch=0,clearDistance=0;
   float position[4]{},lookAt[4]{};
   surfaceframe::V surfaceUp{0,1,0},surfaceForward{0,0,1},viewForward{0,0,1};
-  float surfaceRoll=0,contactAge=1.0f;
+  float surfaceRoll=0,contactAge=1.0f,sinceRun=10.0f;
   surfaceframe::V retainedNormal{0,1,0},targetOffset{0,kTargetHeight,0};
 };
 OrbitState orbits[2];
@@ -271,6 +273,7 @@ void StartOrbit(OrbitState& state,int chase) {
   state.clearDistance = reinterpret_cast<const float*>(kFootConfig)[1];
   state.surfaceUp={0,1,0}; state.surfaceForward={0,0,1}; state.surfaceRoll=0;
   state.contactAge=1; state.surfaceSteering=false; state.retainedNormal={0,1,0}; state.targetOffset={0,kTargetHeight,0};
+  state.sinceRun=10.0f;
   state.orbiting = true;
 }
 
@@ -296,18 +299,26 @@ void Orbit(OrbitState& state,int chase,int character,int player) {
   dt=std::clamp(dt,0.0f,0.1f);
   bool attached=surfacerun::Frame(character,&targetUp.x,&tangent.x);
   if (attached) {
-    state.surfaceSteering=true; state.retainedNormal=targetUp; state.contactAge=0;
+    // The run's normal turns with every edge and trim it crosses, so the camera follows a slower one.
+    state.retainedNormal=state.surfaceSteering?Unit(state.retainedNormal+(targetUp-state.retainedNormal)*(1.0f-std::exp(-3.0f*dt))):targetUp;
+    if (Dot(state.retainedNormal,state.retainedNormal)<0.5f) state.retainedNormal=targetUp;
+    state.surfaceSteering=true; state.contactAge=0;
   } else {
     state.contactAge+=dt;
     if (state.contactAge>0.45f) { state.surfaceSteering=false; state.retainedNormal={0,1,0}; }
   }
   Approach(state.surfaceUp,state.surfaceForward,CameraUp(state.retainedNormal),dt,2.0f,0.2617994f);
-  V wantedOffset=state.retainedNormal*kTargetHeight;
-  state.targetOffset=state.targetOffset+(wantedOffset-state.targetOffset)*(1.0f-std::exp(-4.0f*dt));
   auto origin = reinterpret_cast<const float*>(character + kCharacterPositionOffset);
-  state.lookAt[0] = origin[0] + state.targetOffset.x;
-  state.lookAt[1] = origin[1] + state.targetOffset.y;
-  state.lookAt[2] = origin[2] + state.targetOffset.z;
+  auto centre = reinterpret_cast<const float*>(character + kCharacterCentre);
+  // On a run the look point hangs off the collision centre, as the origin swings whenever the model turns.
+  V wantedOffset=state.surfaceSteering?V{0,kRunTargetHeight,0}
+      :V{origin[0]-centre[0],origin[1]-centre[1]+kTargetHeight,origin[2]-centre[2]};
+  state.sinceRun=state.surfaceSteering?0:state.sinceRun+dt;
+  state.targetOffset=state.sinceRun>1.5f?wantedOffset
+      :state.targetOffset+(wantedOffset-state.targetOffset)*(1.0f-std::exp(-6.0f*dt));
+  state.lookAt[0] = centre[0] + state.targetOffset.x;
+  state.lookAt[1] = centre[1] + state.targetOffset.y;
+  state.lookAt[2] = centre[2] + state.targetOffset.z;
   state.lookAt[3] = 1.0f;
   float reach = reinterpret_cast<const float*>(kFootConfig)[1];
   // 8B71B0 selects chase_camera_vehicle.txt with this resource flag.
