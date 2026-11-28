@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "chase_camera.h"
 #include "glide.h"
 #include "surface_run.h"
 #include "glide_anim.h"
@@ -195,6 +196,17 @@ bool WallAhead(int character) {
 }
 
 }  // namespace
+
+// Heading + stick angle (input + 42) is what 97B610 would resolve with the camera straight behind the character.
+int16_t MoveAngle(int c, int16_t angle) {
+  if (!enabled || !allowed.Contains(c) || playercharacter::HumanSlot(c)<0 || !chasecam::Active(c)) return angle;
+  if (At<uint16_t>(c,kState)!=*reinterpret_cast<uint16_t*>(kWallClimbState)) return angle;
+  auto* ledge = CurrentLedge(c);
+  V normal = ledge && ledge->active ? ledge->frame.normal : At<V>(c, kClimbNormal);
+  int input = At<int>(c,1992);
+  if (!input || std::fabs(normal.y) > kFloorFacing) return angle;
+  return static_cast<int16_t>(static_cast<int>(At<float>(c,kHeading)*kTurnsPerRadian) + At<int16_t>(input,42));
+}
 
 // sub_8F5F60 sizes the whole requested velocity from one speed scalar (the climb clip's own motion
 // speed, sub_895430), so scaling the vector it wrote is the same as scaling that scalar. The mantle

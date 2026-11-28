@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace climb {
@@ -14,6 +15,9 @@ void Install(int mode, int reachTenths, int key);
 
 // Native climb speed percentage, 25 to 400, for listed players with climbing enabled.
 void Speed(int percent);
+
+// The stick angle for the game's climb move handler: read against the character's facing on a wall under the mod's camera, else `angle`.
+int16_t MoveAngle(int character, int16_t angle);
 
 // Scales the requested velocity the game's climb move handler just wrote; called from the move
 // detour before the mod's own ceiling climb reads it.

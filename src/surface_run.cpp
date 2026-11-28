@@ -284,7 +284,7 @@ void __cdecl OnHang(int c) {
 int __cdecl OnMove(int c,int16_t angle,int a3,int a4,float* limits) {
   auto* r=Find(c);
   if (!r || !r->active || !IsFlash(c)) {
-    int result=reinterpret_cast<MoveFn>(kClimbMove)(c,angle,a3,a4,limits);
+    int result=reinterpret_cast<MoveFn>(kClimbMove)(c,climb::MoveAngle(c,angle),a3,a4,limits);
     climb::ScaleNativeMove(c);
     climb::MoveLedge(c);
     return result;

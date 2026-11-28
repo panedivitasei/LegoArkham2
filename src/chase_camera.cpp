@@ -345,6 +345,11 @@ int __cdecl OnSubmit(int character, int name, int chase, int priority, float wei
 
 }  // namespace
 
+bool Active(int character) {
+  int player=playercharacter::HumanSlot(character);
+  return enabled && player>=0 && player<2 && Matches(orbits[player],character);
+}
+
 bool SurfaceDirection(int character, short angle, const float* normal, float* result) {
   int player=playercharacter::HumanSlot(character);
   if (!enabled || player<0) return false;
