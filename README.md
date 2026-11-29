@@ -35,8 +35,6 @@ Most features can be configured via `plugins\LegoArkham2.ini`.
 
 Copy the contents of the release into the game folder (`steamapps\common\LEGO Batman 2`).
 
-`dinput8.dll` is [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader), which loads `plugins\LegoArkham2.asi` and any other `.asi` mods in that folder.
-
 Updating from 0.1.4 or older: delete the old `LegoArkham2.ini`, `LegoArkham2_controls.ini` and `anim` folder next to the exe, or move them into `plugins` to keep your settings.
 
 ## Build
