@@ -35,7 +35,7 @@ Most features can be configured via `plugins\LegoArkham2.ini`.
 
 Copy the contents of the release into the game folder (`steamapps\common\LEGO Batman 2`).
 
-Updating from 0.1.4 or older: delete the old `LegoArkham2.ini`, `LegoArkham2_controls.ini` and `anim` folder in the game folder, or move them into `plugins` to keep your settings.
+Updating from 0.1.4 or older: delete the old `LegoArkham2.ini` and `anim` folder in the game folder, or move them into `plugins` to keep your settings.
 
 ## Build
 
